@@ -1,0 +1,213 @@
+330k ablamın 
+
+Hata Grafiği (Residual Plot) Analizi: Ciddi Sorun (T22)
+Bu grafiğe "Huni" (Funnel Plot) denir ve bu, modelimizin Heteroskedasticity (Değişen Varyans) adı verilen ciddi bir sorunu olduğunu gösterir.
+
+Sorun 1 (Huni): Grafiğin sol tarafında (Gerçek Fiyatlar 0-500 Lakh), hatalar 0 çizgisine çok yakın (dar bir alan). Bu, modelin ucuz evleri çok iyi tahmin ettiğini gösterir. Ancak, X ekseninde sağa (pahalı evlere) gittikçe, noktaların saçılımı (hatalar) -500, -1000, hatta -2000 Lakh'a kadar büyüyerek bir huni oluşturuyor.
+
+Sorun 2 (Bias/Yanlılık): Hatalar rastgele değil. Neredeyse tüm büyük hatalar negatif (kırmızı çizginin altında). Bu, Hata = Tahmin - Gerçek demektir. Yani model, pahalı evlerin fiyatını sistematik olarak düşük tahmin ediyor (örn: Gerçek fiyat 2000 Lakh, modelin tahmini 500 Lakh, Hata = -1500 Lakh).
+
+Analiz: Modelimiz, lüks evlerin neden lüks olduğunu anlayamıyor ve onlara "normal" ev muamelesi yaparak fiyatlarını çok düşük tahmin ediyor. np.log1p (Tetikleyici 10) bu sorunu çözmeye çalışmıştı ama tek başına yetersiz kaldı.
+
+
+
+R² (0.75): Modelin fena değil, ama "mükemmel" de değil. Varyansın %75'ini açıklıyor.
+
+MAE (31.39 Lakh): Bu, en önemli iş metriğimiz. Müşteriye veya yönetime "Modelimiz, ev fiyatlarını ortalama 31 Lakh (yaklaşık 3 milyon Rupi) sapmayla tahmin ediyor" diyebiliriz. Bu, "iyi" veya "kötü" olup olmadığına karar verecekleri somut bir sayıdır.
+
+RMSE (77.54 Lakh): RMSE'nin MAE'den (31) çok daha yüksek (77) olması, modelin bazı tahminlerde çok büyük hatalar (aykırı tahminler) yaptığını gösterir. 100M'lik bir villayı 20M tahmin etmek gibi. Bu, T22'deki Hata Grafiğinde (Residual Plot) netleşecektir.
+
+Sıkıntı A: Multicollinearity (Senin Sorun):
+
+Evet, haklısın. En önemli üç özelliğe bak: num__sqft_per_bhk, num__bath ve num__bhk.
+
+Bu üç özellik birbiriyle doğrudan ilişkilidir (sqft_per_bhk zaten bhk'dan türetildi). Bu, çoklu doğrusallık belirtisidir.
+
+Bu bir felaket mi? Kazanan model LightGBM (Ağaç Modeli) olduğu için hayır. Ağaç modelleri bu durumdan çok etkilenmez, en iyi bilgiyi veren özelliği (bizim durumumuzda sqft_per_bhk) seçer, diğerlerini daha az kullanır. Eğer kazanan Lineer Regresyon olsaydı, bu bir felaket olurdu.
+
+SİKİNTİ B: Asıl Sorun (Kayıp Harita):
+
+SHAP listesine dikkatle bak. num__distance_to_center_km nerede?
+
+Listede YOK.
+
+Şimdi bir önceki adımdaki train.py çıktısını hatırla:
+
+Uyarı: 'data/bangalore_locations_lat_lon.csv' haritası bulunamadı. Tetikleyici 20: 'distance_to_center_km' sütunu NaN olarak oluşturuluyor.
+
+Bu, preprocess.py'nin tüm distance_to_center_km sütununu np.nan ile doldurduğu, bir sonraki SimpleImputer(strategy='median') adımının da bu tamamen boş sütunu tek bir sabit sayı (örn: 0) ile doldurduğu anlamına gelir.
+
+Sabit bir sayıyla dolu olan bir sütunun (örn: hepsinin değeri 0) tahmin gücü SIFIR'dır.
+
+SHAP grafiği bunu doğruluyor: özellik o kadar işe yaramaz ki, model onu hiç kullanmamış ve ilk 12'ye bile girememiş.
+
+
+
+Öncelik 1: Lokasyonu Düzeltin (T20'yi Düzeltmek) 📍
+Bu, en kritik ve en acil adımdır.
+
+data/bangalore_locations_lat_lon.csv dosyasını bulun. Bu dosya projenizde eksik. Büyük ihtimalle notebooks/ veya data/ klasöründe olması gerekiyordur.
+
+Dosyayı doğru yola (proje ana dizininizde data/ klasörü oluşturup içine) koyun.
+
+preprocess.py'deki pd.read_csv("data/bangalore_locations_lat_lon.csv") satırının dosyayı bulabildiğinden emin olun.
+
+Tüm train.py script'ini TEKRAR çalıştırın.
+
+train.py çıktısında "Tetikleyici 20 (Coğrafi Özellik) BAŞARIYLA uygulandı." mesajını gördüğünüzde, yeni SHAP grafiğinde num__distance_to_center_km özelliğinin en önemli 3 özellik arasına fırladığını ve R² skorunuzun (0.75) ciddi şekilde arttığını (belki 0.80+) göreceksiniz.
+
+Öncelik 2: T20 Yetersizse, T11'e (Target Encoding) Dönün 🗺️
+Lokasyon dosyasını ekledikten sonra Huni Sorunu hala devam ederse, bu, "merkeze uzaklığın" (T20) iyi bir metrik olmadığını gösterir. (Çünkü merkezden 10km uzakta zengin bir mahalle ve 10km uzakta fakir bir mahalle olabilir.)
+
+Bu durumda, T20'yi (distance_to_center_km'yi) tamamen silip, T11'i (Target Encoding) geri getirmeniz gerekir. Bu, modelin location sütununu doğrudan kullanmasını sağlar.
+
+Bunun için train.py'deki pipeline'ı T11'i içerecek şekilde (ilk kodlarımızdaki gibi) yeniden düzenlemeniz gerekir.
+
+Öncelik 3: Modeli Güçlendirin (T24) 🧠
+Lokasyon verisini düzelttikten sonra, modelin daha karmaşık ilişkileri (örn: lüks ev özellikleri) öğrenmesi için GridSearchCV'deki LGBMRegressor parametrelerini güçlendirebilirsiniz.
+
+Mevcut arama alanı: 'model__num_leaves': [31, 40]
+
+Bunu genişletin (daha derin ağaçlara izin verin): 'model__num_leaves': [31, 50, 70]
+
+Özetle: 1 numaralı önceliğiniz bangalore_locations_lat_lon.csv dosyasını bulup pipeline'ın çalışmasını sağlamak. Bu, Huni Sorunu'nu ve düşük R² skorunu büyük ölçüde çözecektir.
+
+
+
+
+2. resimler
+
+SHAP Grafiği Analizi (Tetikleyici 25)
+Grafiği yorumlamadan önce en önemli sorunu çözelim:
+
+Sorun: cat_high__0 Nedir? Bu, train.py kodumuzun category_encoders kütüphanesiyle olan bir etiketleme (labeling) hatasıdır, bir model hatası değildir.
+
+cat_high__0, bizim TargetEncoder'a (T11) verdiğimiz location (lokasyon) özelliğinin ta kendisidir!
+
+get_feature_names_out() fonksiyonu, OneHotEncoder'dan güzel isimler alırken, TargetEncoder'dan düzgün bir isim alamadı ve bu yüzden onu 0 (ilk sütun) olarak etiketledi.
+
+SHAP Analizi (Bu Bilgiyle):
+
+En Önemli Başarı: location (cat_high__0) özelliği, modelin 4. en önemli özelliği olmuş. Bu, R² skorunuzun 0.75'ten 0.81'e fırlamasının doğrudan nedeni budur. "Kör" model sorununu çözdük, model artık lokasyonu kullanıyor.
+
+Multicollinearity (Çoklu Doğrusallık): Tahmin ettiğin gibi, num__bath, num__sqft_per_bhk ve num__bhk (Banyo, Oda Başına M², Oda Sayısı) hala en tepede ve birbiriyle ilişkili. LightGBM (ağaç modeli) bunlardan en çok bilgiyi vereni (sqft_per_bhk) kullandığı için bu bir felaket değil, sadece "gürültülü".
+
+Gizli Kahraman: cat_low__area_type_Plot Area (Arsa/Villa Tipi) 5. en önemli özellik olarak ortaya çıkmış. Diğer area_type'lar (Super built-up vs.) listenin en altında. Bu, bir sonraki adımımız için kritik bir ipucu.
+
+2. 📉 Hata Grafiği Analizi (Tetikleyici 22)
+Metriklerin (MAE=26.83, RMSE=70.38) söylediği şeyi bu grafik doğruluyor:
+
+Huni Sorunu (Heteroskedasticity): Model HALA "huni" şeklinde. Gerçek Fiyatlar (X ekseni) arttıkça, hatalar (Y ekseni) -500, -1000 ve hatta -2000 Lakh'a kadar sapıyor.
+
+Negatif Yanlılık (Bias): Hataların neredeyse tamamı negatif (kırmızı çizginin altı). Bu, modelin pahalı evlerin fiyatını sistematik olarak düşük tahmin ettiğini gösterir (örn: 2000 Lakh'lık eve 500 Lakh diyor).
+
+Sonuç: Model, lokasyonu (T11) ekledikten sonra ortalamada (MAE) daha iyi hale gelse de, aşırı pahalı evlerin (RMSE'yi bozanlar) neden o kadar pahalı olduğunu hala çözemiyor.
+
+3. 💡 Nihai Teşhis ve Eylem Planı
+Nihai Teşhis: Model artık evin nerede olduğunu (SHAP #4) biliyor. Ancak hala neden 2000 Lakh ettiğini anlamıyor. SHAP'a (#5) bakarsak, area_type == 'Plot Area' (yani arsa/villa olması) çok önemli.
+
+Modelimiz şu an, aynı muhitteki (location) 300 m²'lik bir "Apartman Dairesi" (Super built-up) ile 300 m²'lik bir "Villa"yı (Plot Area) ayırt etmekte zorlanıyor. İkincisinin fiyatını sistematik olarak düşük tahmin ediyor (Huni Sorunu).
+
+Çözüm (Tetikleyici 26 - Özellik Etkileşimi / Feature Interaction): Modele bu ayrımı açıkça öğreten yeni bir özellik türetmeliyiz. area_type ve sqft_per_bhk'yi birleştireceğiz.
+
+
+
+-------
+Önemli:
+train_v2_ensemble.py kodunuzda preprocessor adında bir tane ön işleyici nesnesi yarattınız.
+
+Daha sonra bu tek nesneyi üç farklı pipeline'a (Classifier, Regressor-Normal, Regressor-Luxe) 
+verdiniz.
+
+Eğitim başladığında (Bölüm 5):
+
+
+
+Model 1 (Classifier): preprocessor'ı tüm X_train üzerinde eğitti. Bu X_train içinde balcony
+ (veya area_type) için tüm kategoriler (örn: A, B, C, D) vardı. Model 1, 15 özellik (feature) 
+ görmeyi öğrendi.
+
+Model 2 (Normal): Hemen ardından, aynı preprocessor nesnesini aldı ve onu sadece X_train_normal
+ (sadece ucuz evler) üzerinde yeniden eğitti. Bu veride belki de D kategorisi hiç yoktu. 
+ preprocessor'ın hafızası silindi ve artık sadece A, B, C'yi tanıyordu (toplam 14 özellik).
+
+Model 3 (Luxe): Aynı nesneyi alıp X_train_luxe üzerinde yeniden eğitti, belki de bu da 14 özellik 
+öğrendi.
+
+Hatanın Oluş Anı (Bölüm 7):
+
+
+
+ensemble_model.predict(X_test) komutunu verdiniz.
+
+Sistem, Model 1'e (Classifier) döndü ve X_test'i tahmin etmesini istedi.
+
+Model 1, "bozulmuş" olan preprocessor'ı kullandı (o artık sadece 14 özellik üretiyordu).
+
+X_test'i 14 özelliğe dönüştürdü ve bunu LGBMClassifier'a yolladı.
+
+LGBMClassifier, "Dur!" dedi. "Ben 15 özellikle eğitildim (bkz. 3.a adımı), 
+ama sen bana 14 özellik yolluyorsun." ve ValueError fırlattı.
+
+YENİ İÇE AKTARMA from sklearn.base import clone
+
+Artık 'base_pipeline_steps' adında paylaşılan bir liste KULLANMIYORUZ.
+    # Her pipeline'ı, 'clone()' kullanarak sıfırdan ve bağımsız olarak tanımlıyoruz.
+    
+    # Klonlanacak temel bileşenleri tanımla
+    feat_eng_transformer = FunctionTransformer(apply_feature_engineering, validate=False)
+
+    print("\nTemel bileşenler (feature_eng + preprocessor) tanımlandı.")
+
+
+Clone Nedir? (En Basit Haliyle) 📋
+clone() bir fotokopi makinesidir.
+
+clone() OLMADAN (Senin Hatan): 3 tane modelin (Classifier, Normal, Luxe) var ama tek bir beyaz tahtan (preprocessor nesnen) var.
+
+Classifier: Tahtayı alır, "Kategoriler: A, B, C, D" (15 özellik) yazar.
+
+Normal Model: Aynı tahtayı alır, siler ve "Kategoriler: A, B, C" (14 özellik) yazar.
+
+Problem: Classifier geri döndüğünde, tahtada (hafızada) artık "D" yoktur.
+
+clone() KULLANARAK (Çözüm): clone(), "Normal" ve "Luxe" modellerine o orijinal beyaz tahtayı vermeden önce, onlara tahtanın boş birer fotokopisini verir.
+
+Classifier: Orijinal tahtayı alır, "Kategoriler: A, B, C, D" (15 özellik) yazar.
+
+Normal Model: Kendi fotokopisini alır, "Kategoriler: A, B, C" (14 özellik) yazar.
+
+Luxe Model: Kendi fotokopisini alır, "Kategoriler: A, B, D" (14 özellik) yazar.
+
+Artık her modelin kendi bağımsız hafızası vardır. Birinin tahtasına yazdığı, diğerini etkilemez. clone() bu bağımsız kopyaları yaratır.
+
+Niye 15 Özellik 14'e Düştü? (Sorunun Detayı) 💡
+Bu, analojideki "D" kategorisinin kaybolma sebebidir.
+
+Senin preprocessor nesnenin içinde OneHotEncoder adında bir araç var. Bu aracın işi, area_type veya balcony gibi kategorik sütunlara bakıp, her kategori için yeni bir "0/1" sütunu oluşturmaktır.
+
+Bu aracın bir hafızası vardır.
+
+Adım 1: Model 1 (Classifier) Eğitimi
+
+Model, X_train'in tamamına (tüm evlere) bakar.
+
+balcony sütununda şunları görür: [0.0, 1.0, 2.0, 3.0] (toplam 4 kategori).
+
+OneHotEncoder bunları 4 yeni sütuna çevirir. preprocessor'ın hafızası artık 15 özellik (diğerleriyle birlikte) içermektedir.
+
+Adım 2: Model 2 (Normal) Eğitimi
+
+Model, aynı preprocessor nesnesini alır.
+
+Ama bu kez ona sadece X_train_normal (sadece ucuz evler) verilir.
+
+Ucuz evlerin olduğu bu alt kümede, hiç 3 balkonlu (3.0) ev olmadığını varsayalım.
+
+OneHotEncoder bu yeni veriye baktığında balcony sütununda sadece şunları görür: [0.0, 1.0, 2.0] (toplam 3 kategori).
+
+OneHotEncoder yeniden eğitilir, eski hafızasını siler ve "Tamam, patron, anlaşılan sadece 3 kategori varmış" der.
+
+Artık 4 yerine 3 sütun üretir. preprocessor'ın hafızası kalıcı olarak bozulur ve 14 özelliğe düşer.
+
+Hata Anı: Model 1 (Classifier) tahmin için geri çağrıldığında, 15 özellikle eğitilmiş LGBMClassifier modeli, kendisine 14 özellik gönderen "hafızası bozulmuş" preprocessor yüzünden çöker.
